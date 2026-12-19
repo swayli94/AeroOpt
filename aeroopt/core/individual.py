@@ -309,7 +309,13 @@ class Individual:
 
     def check_dominance(self, other) -> int:
         '''
-        Check Pareto dominance.
+        Check Pareto dominance with Deb's constraint-dominance rules.
+
+        A feasible individual dominates an infeasible one. Between two infeasible
+        individuals, the smaller total constraint violation wins. Objective
+        dominance is considered only when both individuals are feasible or their
+        total violations are exactly equal. Failed evaluations retain their
+        separate handling below.
 
         Parameters
         -------------
@@ -356,8 +362,11 @@ class Individual:
         elif self.sum_violation > 0.0 and other.sum_violation <= 0.0:
             i_dominance = -1
 
-        elif self.sum_violation > 0.0 and other.sum_violation > 0.0:
-            i_dominance = 9
+        elif self.sum_violation < other.sum_violation:
+            i_dominance = 1
+
+        elif self.sum_violation > other.sum_violation:
+            i_dominance = -1
 
         else:
             i_dominance = self.problem.check_pareto_dominance(self.y, other.y)

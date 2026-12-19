@@ -316,6 +316,34 @@ class TestFailedEvaluationRegressions:
 
 
 class TestIndividualRegressions:
+    def test_less_infeasible_individual_dominates_more_infeasible_one(self):
+        """Two infeasible designs used to be non-dominated regardless of violation.
+
+        Constraint-dominated selection needs the smaller total violation to win;
+        treating every infeasible pair as non-dominated made the tournament ignore
+        the only useful ranking information when no feasible parent was available.
+        """
+        problem = _grid_problem([0.0], n_input=1)
+        problem.problem_settings.constraint_strings = ['y1 - 0.5']
+        less_infeasible = Individual(problem, x=np.array([0.2]), y=np.array([0.7]))
+        more_infeasible = Individual(problem, x=np.array([0.4]), y=np.array([0.9]))
+
+        assert less_infeasible.check_dominance(more_infeasible) == 1
+        assert more_infeasible.check_dominance(less_infeasible) == -1
+
+    def test_equal_violations_fall_back_to_objective_dominance(self):
+        """Equal infeasibility must not hide a strict Pareto objective improvement."""
+        problem = _grid_problem([0.0], n_input=1, n_output=2)
+        problem.problem_settings.constraint_strings = ['x1 - 0.5']
+        first = Individual(problem, x=np.array([0.6]), y=np.array([0.1, 0.2]))
+        second = Individual(problem, x=np.array([0.6]), y=np.array([0.2, 0.3]))
+        tradeoff = Individual(problem, x=np.array([0.6]), y=np.array([0.2, 0.1]))
+
+        assert first.check_dominance(second) == 1
+        assert second.check_dominance(first) == -1
+        assert first.check_dominance(tradeoff) == 9
+        assert tradeoff.check_dominance(first) == 9
+
     def test_unevaluated_individual_has_empty_y(self, problem):
         indi = Individual(problem, x=np.array([0.5]))
         assert isinstance(indi.y, np.ndarray)

@@ -1,6 +1,20 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+Fixed
+^^^^^
+
+* **Two infeasible individuals were always non-dominated.** Constraint dominance
+  now ranks them by total constraint violation, as it already ranked feasible
+  against infeasible individuals. Equal violations fall back to objective
+  dominance, and failed evaluations keep their existing handling. This changes
+  parent ranking in new or continued constrained studies. Existing archives are
+  not rewritten; their stored responses and historical rankings remain records
+  of the runs that produced them.
+
 0.2.3
 -----
 
