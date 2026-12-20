@@ -4,6 +4,8 @@ Problem definition.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import json
 import os
 import platform
 import shutil
@@ -369,6 +371,15 @@ class Problem:
 
         self.write_input(in_name, x)
 
+    @staticmethod
+    def _write_process_record(folder: str, record: dict) -> None:
+        path = os.path.join(folder, '.aeroopt-process.json')
+        temporary = path + '.tmp'
+        with open(temporary, 'w', encoding='utf-8') as stream:
+            json.dump(record, stream, indent=2, sort_keys=True)
+            stream.write('\n')
+        os.replace(temporary, path)
+
     def _run_solver(self, command: List[str], folder: str,
                     timeout: float | None, information: bool,
                     folder_name: str) -> bool:
@@ -404,9 +415,19 @@ class Problem:
                       % (command, e))
             return False
 
+        record = {
+            'schema': 'aeroopt-external-process-v1',
+            'status': 'running',
+            'pid': process.pid,
+            'pgid': (None if platform.system() == 'Windows'
+                     else os.getpgid(process.pid)),
+            'folder_name': folder_name,
+            'started_at': datetime.now(timezone.utc).isoformat(),
+            'ended_at': None,
+        }
         try:
+            self._write_process_record(folder, record)
             process.wait(timeout=timeout)
-            return False
 
         except subprocess.TimeoutExpired:
             if information:
@@ -414,7 +435,31 @@ class Problem:
                       'the process tree: %s' % (float(timeout or 0.0), folder_name))
 
             self._terminate_process_tree(process, information)
+            record.update({
+                'status': 'finished',
+                'returncode': process.poll(),
+                'ended_at': datetime.now(timezone.utc).isoformat(),
+            })
+            self._write_process_record(folder, record)
             return True
+
+        except BaseException:
+            self._terminate_process_tree(process, information)
+            record.update({
+                'status': 'finished',
+                'returncode': process.poll(),
+                'ended_at': datetime.now(timezone.utc).isoformat(),
+            })
+            self._write_process_record(folder, record)
+            raise
+
+        record.update({
+            'status': 'finished',
+            'returncode': process.poll(),
+            'ended_at': datetime.now(timezone.utc).isoformat(),
+        })
+        self._write_process_record(folder, record)
+        return False
 
     def _terminate_process_tree(self, process: subprocess.Popen,
                                 information: bool) -> None:

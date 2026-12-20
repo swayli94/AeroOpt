@@ -5,8 +5,10 @@ Each test pins down one defect that was reachable from the public API, so a
 future refactor cannot quietly reintroduce it.
 """
 
+import json
 import os
 import platform
+import subprocess
 import time
 
 import numpy as np
@@ -1658,3 +1660,102 @@ class TestResumeRegressions:
 
         resumed = opt.db_total.individuals[0]
         assert resumed.sum_violation == pytest.approx(0.3)
+
+
+class _RecordingProcess:
+    def __init__(self, folder, observations, failure=None):
+        self.pid = 12345
+        self.returncode = 0
+        self.folder = folder
+        self.observations = observations
+        self.failure = failure
+
+    def wait(self, timeout=None):
+        path = os.path.join(self.folder, '.aeroopt-process.json')
+        with open(path, encoding='utf-8') as stream:
+            self.observations.append(json.load(stream))
+        if self.failure == 'timeout':
+            raise subprocess.TimeoutExpired(['solver'], timeout)
+        if self.failure == 'interrupt':
+            raise KeyboardInterrupt
+        return self.returncode
+
+    def poll(self):
+        return self.returncode
+
+
+class TestExternalProcessRecords:
+    def test_process_group_is_recorded_while_the_solver_is_running(
+            self, problem, tmp_path, monkeypatch):
+        """A supervisor cannot discover a re-parented solver from the process tree.
+
+        The durable PGID record closes that gap only if it exists before wait
+        returns and is marked finished afterwards.
+        """
+        observations = []
+
+        def popen(*args, **kwargs):
+            return _RecordingProcess(str(tmp_path), observations)
+
+        monkeypatch.setattr(subprocess, 'Popen', popen)
+        if platform.system() != 'Windows':
+            monkeypatch.setattr(os, 'getpgid', lambda pid: pid)
+
+        timed_out = problem._run_solver(
+            ['solver'], str(tmp_path), 1.0, False, 'evaluation-7')
+
+        assert timed_out is False
+        assert observations[0]['status'] == 'running'
+        expected_pgid = None if platform.system() == 'Windows' else 12345
+        assert observations[0]['pgid'] == expected_pgid
+        with open(tmp_path / '.aeroopt-process.json', encoding='utf-8') as stream:
+            finished = json.load(stream)
+        assert finished['status'] == 'finished'
+        assert finished['returncode'] == 0
+        assert finished['ended_at'] is not None
+
+    def test_interrupted_wait_terminates_the_recorded_process_group(
+            self, problem, tmp_path, monkeypatch):
+        """An ordinary wait exception used to leave the external solver running."""
+        observations = []
+        terminated = []
+
+        def popen(*args, **kwargs):
+            return _RecordingProcess(str(tmp_path), observations, 'interrupt')
+
+        monkeypatch.setattr(subprocess, 'Popen', popen)
+        if platform.system() != 'Windows':
+            monkeypatch.setattr(os, 'getpgid', lambda pid: pid)
+        monkeypatch.setattr(
+            problem, '_terminate_process_tree',
+            lambda process, information: terminated.append(process.pid))
+
+        with pytest.raises(KeyboardInterrupt):
+            problem._run_solver(['solver'], str(tmp_path), 1.0, False, 'evaluation-8')
+
+        assert terminated == [12345]
+        assert observations[0]['status'] == 'running'
+        with open(tmp_path / '.aeroopt-process.json', encoding='utf-8') as stream:
+            assert json.load(stream)['status'] == 'finished'
+
+    def test_failed_termination_leaves_the_process_record_actionable(
+            self, problem, tmp_path, monkeypatch):
+        """A failed cleanup must not disguise a live solver as finished."""
+        observations = []
+
+        def popen(*args, **kwargs):
+            return _RecordingProcess(str(tmp_path), observations, 'interrupt')
+
+        def fail_termination(process, information):
+            raise RuntimeError('process group could not be signalled')
+
+        monkeypatch.setattr(subprocess, 'Popen', popen)
+        if platform.system() != 'Windows':
+            monkeypatch.setattr(os, 'getpgid', lambda pid: pid)
+        monkeypatch.setattr(problem, '_terminate_process_tree', fail_termination)
+
+        with pytest.raises(RuntimeError, match='could not be signalled'):
+            problem._run_solver(['solver'], str(tmp_path), 1.0, False, 'evaluation-9')
+
+        with open(tmp_path / '.aeroopt-process.json', encoding='utf-8') as stream:
+            assert json.load(stream)['status'] == 'running'

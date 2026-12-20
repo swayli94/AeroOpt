@@ -7,6 +7,11 @@ Unreleased
 Fixed
 ^^^^^
 
+* **An optimizer failure could leave an orphaned external solver without a durable process identity.**
+  Each external evaluation now records its PID and, on POSIX, its process-group ID
+  in ``.aeroopt-process.json`` before waiting. The record is marked finished on
+  return. An exception during the wait also terminates the process group before
+  propagating, so a supervisor can recover any solver left by a hard parent exit.
 * **Two infeasible individuals were always non-dominated.** Constraint dominance
   now ranks them by total constraint violation, as it already ranked feasible
   against infeasible individuals. Equal violations fall back to objective
